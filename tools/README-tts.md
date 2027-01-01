@@ -1,0 +1,22 @@
+# 2027 讀經語音產檔
+
+在專案根目錄使用 Python 3.9 以上版本。先免金鑰查看全年與每月字數，再預覽指定日。統計包含章節提示及標點，可用來估算 F0 每月 50 萬字元額度。
+
+```powershell
+python -X utf8 tools/generate_tts.py --dry-run
+python -X utf8 tools/generate_tts.py --dry-run --preview-day 1
+$speechKey = Read-Host "Speech Key" -AsSecureString
+$env:AZURE_SPEECH_KEY = [System.Net.NetworkCredential]::new("", $speechKey).Password
+$speechKey.Dispose()
+$env:AZURE_SPEECH_REGION = Read-Host "Speech Region"
+python tools/generate_tts.py --month 1
+python tools/generate_tts.py --month 2-3 --voice hsiaochen
+python tools/generate_tts.py --day 32-35 --voice yunjhe --output-dir audio
+```
+
+預設全年雙聲（both），曉臻為 hsiaochen，雲哲為 yunjhe。月份和天數同時指定時取交集。每次請求前等待 0.3 秒，可用 `--delay` 調整。遇到 429 或 5xx 最多重試三次。
+
+中斷後重跑相同指令即可跳過非空 MP3。指定 `--force` 可重新產檔。每章或每 1,200 字內分段，全部成功後才替換當日檔案。索引 `manifest.json` 的 `voices` 下各語音的 `days` 列出已完成的年度日序。
+
+在 Cloudflare R2 的目標 bucket 上傳音檔，保留 `audio/hsiaochen/001.mp3` 和 `audio/yunjhe/001.mp3` 等路徑。確認物件類型為 `audio/mpeg`，最後上傳 `audio/manifest.json` 並設定為 `application/json`。
+

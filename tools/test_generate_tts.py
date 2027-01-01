@@ -1,0 +1,95 @@
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+from xml.etree import ElementTree
+
+import generate_tts as tts
+
+
+class GeneratorTests(unittest.TestCase):
+    def test_plan(self):
+        days = tts.readings()
+        self.assertEqual(len(days), 365)
+        self.assertTrue(all(parts and all(0 < len(p) <= 1200 for p in parts)
+                            for parts in days))
+        self.assertEqual([p.split("。")[0] for p in days[0]],
+                         [f"詩篇，第 {i} 篇" for i in range(1, 4)])
+
+    @patch("generate_tts.time.sleep")
+    @patch("generate_tts.urlopen")
+    def test_request(self, send, sleep):
+        send.side_effect = [HTTPError("", code, "", {}, None) for code in (429, 503)]
+        send.side_effect = [*send.side_effect, io.BytesIO(b"mp3")]
+        self.assertEqual(tts.synthesize("yunjhe", "<&>", "key", "eastus", 0.3), b"mp3")
+        request = send.call_args.args[0]
+        voice = ElementTree.fromstring(request.data)[0]
+        self.assertEqual(voice.attrib["name"], "zh-TW-YunJheNeural")
+        self.assertEqual(voice.text, "<&>")
+        self.assertEqual(request.get_header("X-microsoft-outputformat"), tts.FORMAT)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [0.3, 1, 0.3, 2, 0.3])
+
+    @patch("generate_tts.Request")
+    def test_invalid_region(self, request):
+        for region in ("", "EastUS", "eastus\n", "x.example", "x@host", "x/y", "x:80"):
+            with self.subTest(region=region), self.assertRaises(ValueError):
+                tts.synthesize("yunjhe", "text", "key", region, 0)
+        request.assert_not_called()
+
+    @patch("generate_tts.time.sleep")
+    @patch("generate_tts.urlopen")
+    def test_http_failures(self, send, sleep):
+        for code, attempts in ((429, 4), (503, 4), (401, 1)):
+            with self.subTest(code=code):
+                send.reset_mock()
+                send.side_effect = HTTPError("", code, "", {}, None)
+                self.addCleanup(send.side_effect.close)
+                with self.assertRaises(HTTPError) as caught:
+                    tts.synthesize("yunjhe", "text", "key", "eastus", 0)
+                self.assertEqual(caught.exception.code, code)
+                self.assertEqual(send.call_count, attempts)
+
+    @patch("generate_tts.time.sleep")
+    @patch("generate_tts.urlopen", return_value=io.BytesIO())
+    def test_empty_response(self, send, sleep):
+        with self.assertRaises(ValueError):
+            tts.synthesize("yunjhe", "text", "key", "eastus", 0)
+        send.assert_called_once()
+
+    def test_merge_mp3(self):
+        tag = b"ID3\x04\x00\x00\x00\x00\x01\x02" + bytes(130)
+        self.assertEqual(b"".join(tts.merge_mp3([tag + b"a", tag + b"b", b"c"])),
+                         tag + b"abc")
+        for invalid in (b"ID3", tag[:10], tag[:6] + b"\x80" + tag[7:]):
+            with self.assertRaises(ValueError):
+                list(tts.merge_mp3([b"a", invalid]))
+
+    @patch("generate_tts.synthesize")
+    def test_resume(self, synth):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / "hsiaochen/001.mp3"
+            def run(force=False):
+                tts.generate(root, ["hsiaochen"], [["甲", "乙"], ["丙"]],
+                             [1, 2], force, "key", "region", 0)
+
+            synth.side_effect = [b"a", b"b", ValueError("error")]
+            with self.assertRaises(ValueError):
+                run()
+            self.assertEqual(path.read_bytes(), b"ab")
+            self.assertFalse(path.with_name("002.mp3").exists())
+            manifest = root / "manifest.json"
+            self.assertEqual(json.loads(manifest.read_bytes())["voices"]["hsiaochen"]["days"], [1])
+            synth.side_effect = [b"c"]
+            run()
+            self.assertEqual(json.loads(manifest.read_bytes())["voices"]["hsiaochen"]["days"], [1, 2])
+            old = path.read_bytes()
+            files = set(path.parent.iterdir())
+            synth.side_effect = [b"d", ValueError("error")]
+            with self.assertRaises(ValueError):
+                run(True)
+            self.assertEqual(path.read_bytes(), old)
+            self.assertEqual(set(path.parent.iterdir()), files)
