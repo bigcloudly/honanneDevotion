@@ -107,7 +107,19 @@ def list_google_voices(key):
         print(voice["name"], ",".join(voice["languageCodes"]), voice["ssmlGender"], sep="\t")
 
 
-def split_google_chunks(content, max_bytes=600, max_sentence_bytes=150):
+def split_google_chunks(content, max_bytes=200, max_sentence_bytes=150):
+    def split_with_closers(text, seps):
+        parts = [p for p in re.split(f"(?<=[{seps}])", text) if p]
+        merged = []
+        for part in parts:
+            m = re.match(r"^[」』）》】]+", part)
+            if m and merged:
+                merged[-1] += m.group()
+                part = part[m.end():]
+            if part:
+                merged.append(part)
+        return merged
+
     def break_long(text, seps):
         if len(text.encode("utf-8")) <= max_sentence_bytes:
             return [text]
@@ -120,9 +132,8 @@ def split_google_chunks(content, max_bytes=600, max_sentence_bytes=150):
                 else:
                     cur += ch
             return out + ([cur] if cur else [])
-        parts = [p for p in re.split(f"(?<=[{seps[0]}])", text) if p]
         result = []
-        for part in parts:
+        for part in split_with_closers(text, seps[0]):
             if len(part.encode("utf-8")) > max_sentence_bytes:
                 result.extend(break_long(part, seps[1:]))
             else:
@@ -130,7 +141,7 @@ def split_google_chunks(content, max_bytes=600, max_sentence_bytes=150):
         return result
 
     chunks, current = [], ""
-    for sentence in [p for p in re.split(r"(?<=[。！？])", content) if p]:
+    for sentence in split_with_closers(content, "。！？"):
         if len(sentence.encode("utf-8")) > max_sentence_bytes:
             if current:
                 chunks.append(current)
