@@ -637,7 +637,6 @@ async function drawPicture(ctx, x, y, w){
   house.height = 470;
   const wall = house.getContext("2d");
   drawHouse(wall, img);
-  wall.drawImage(img, 95, 219, 160, 32, 95, 156, 160, 32);
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(house, x, y, w, Math.round(w * house.height / house.width));
 }
