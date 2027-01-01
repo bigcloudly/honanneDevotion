@@ -506,8 +506,16 @@ function updatePlayButton(){
 }
 const timingCache = new Map();
 let timeline = [], readingId = null, followAfter = 0;
+let followPending = false;
+function pauseFollow(){
+  followAfter = Date.now() + 6000;
+  followPending = true;
+}
 for (const event of ["wheel", "touchmove"]){
-  window.addEventListener(event, () => { followAfter = Date.now() + 6000; }, {passive:true});
+  window.addEventListener(event, pauseFollow, {passive:true});
+  try {
+    if (FRAME && parent !== window) parent.addEventListener(event, pauseFollow, {passive:true});
+  } catch(e) {}
 }
 
 async function loadTimings(){
@@ -537,14 +545,38 @@ async function loadTimings(){
 }
 
 function setReading(id){
-  if (id === readingId) return;
-  document.querySelector("#passage .v.reading")?.classList.remove("reading");
-  readingId = id;
-  if (!id) return;
+  const changed = id !== readingId;
+  if (changed){
+    document.querySelector("#passage .v.reading")?.classList.remove("reading");
+    readingId = id;
+  }
+  if (!id){
+    followPending = false;
+    return;
+  }
+  if (!changed && !followPending) return;
   const verse = document.querySelector('#passage .v[data-id="' + id + '"]');
   if (!verse) return;
-  verse.classList.add("reading");
-  if (audio.paused || Date.now() < followAfter) return;
+  if (changed) verse.classList.add("reading");
+  if (audio.paused || Date.now() < followAfter){
+    followPending = true;
+    return;
+  }
+  followPending = false;
+  if (FRAME){
+    try {
+      const vh = parent.innerHeight || parent.document?.documentElement?.clientHeight;
+      if (!Number.isFinite(vh) || vh <= 0) return;
+      const frameTop = FRAME.getBoundingClientRect().top;
+      const rect = verse.getBoundingClientRect();
+      const viewTop = frameTop + rect.top, viewBottom = frameTop + rect.bottom;
+      if (viewTop < vh * 0.2 || viewBottom > vh * 0.8){
+        const top = Math.max(0, parent.scrollY + viewTop + rect.height / 2 - vh / 2);
+        parent.scrollTo({top, behavior:"smooth"});
+      }
+    } catch(e) {}
+    return;
+  }
   const {top, bottom} = verse.getBoundingClientRect();
   if (top < window.innerHeight * 0.2 || bottom > window.innerHeight * 0.8){
     verse.scrollIntoView({behavior:"smooth", block:"center"});
@@ -623,6 +655,7 @@ function pauseAudio(){
 playButton.onclick = () => loading || !audio.paused ? pauseAudio() : playAudio();
 audio.onplay = () => {
   applyAudioSettings();
+  followPending = true;
   followAfter = 0;
   loadTimings();
   syncReading();
@@ -652,6 +685,7 @@ audio.ontimeupdate = () => {
   syncReading();
 };
 audio.onseeked = () => {
+  followPending = true;
   followAfter = 0;
   syncReading();
 };
