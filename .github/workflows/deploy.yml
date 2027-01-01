@@ -1,0 +1,48 @@
+name: Deploy honanne devotion services
+
+on:
+  push:
+    branches:
+      - reading  # 只要推送到分支就會自動觸發部署
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. 取得 GitHub Repository 中的最新程式碼
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. 使用 Service Account 登入 Google Cloud
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      # 3. 安裝並設定 gcloud CLI 工具
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      # 4. 將檔案複製到 GCE 並搬移至 Apache 目錄
+      - name: Copy files to GCE and move to Apache www
+        run: |
+          # 先將檔案傳送到 GCE 的 /tmp/deploy-web 暫存目錄
+          gcloud compute scp --recurse ./* ${{ secrets.GCE_INSTANCE }}:/tmp/deploy-web \
+            --project=${{ secrets.GCP_PROJECT_ID }} \
+            --zone=${{ secrets.GCE_ZONE }} \
+            --tunnel-through-iap \
+            --quiet
+
+          # 登入 GCE 將檔案覆蓋至 /var/www/html、修正權限並刪除暫存
+          gcloud compute ssh ${{ secrets.GCE_INSTANCE }} \
+            --project=${{ secrets.GCP_PROJECT_ID }} \
+            --zone=${{ secrets.GCE_ZONE }} \
+            --tunnel-through-iap \
+            --quiet \
+            --command="
+              sudo mkdir -p /var/www/html/reading && \
+              sudo cp -rf /tmp/deploy-web/* /var/www/html/reading/ && \
+              sudo chown -R www-data:www-data /var/www/html/reading && \
+              rm -rf /tmp/deploy-web
+            "
