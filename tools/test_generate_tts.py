@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 import tempfile
@@ -12,6 +13,62 @@ import generate_tts as tts
 
 
 class GeneratorTests(unittest.TestCase):
+    @patch.dict("os.environ", GOOGLE_TTS_API_KEY="secret")
+    @patch("generate_tts.urlopen")
+    def test_google_list(self, send):
+        standard = dict(name="Standard", languageCodes=["cmn-TW"], ssmlGender="MALE")
+        chirp = dict(standard, name="cmn-TW-Chirp3-HD-Aoede", ssmlGender="FEMALE")
+        for voices, expected in [([standard, chirp], chirp), ([standard], standard)]:
+            send.return_value = io.BytesIO(json.dumps({"voices": voices}).encode())
+            output = io.StringIO()
+            with patch("sys.argv", ["tts", "--provider", "google", "--list-voices"]), redirect_stdout(output):
+                tts.main()
+            request = send.call_args.args[0]
+            self.assertEqual(request.get_method(), "GET")
+            self.assertEqual(request.full_url, tts.GOOGLE_URL + "/voices?languageCode=cmn-TW")
+            self.assertEqual(request.get_header("X-goog-api-key"), "secret")
+            self.assertEqual(output.getvalue().splitlines()[1:], [
+                f"{expected['name']}\tcmn-TW\t{expected['ssmlGender']}"])
+
+    @patch.dict("os.environ", GOOGLE_TTS_API_KEY="secret")
+    @patch("generate_tts.time.sleep")
+    @patch("generate_tts.urlopen")
+    @patch("generate_tts.readings", return_value=[["經文", "第二段"]])
+    def test_google_generate(self, readings, send, sleep):
+        tag = b"ID3" + bytes(7)
+        def response(audio):
+            encoded = base64.b64encode(audio).decode()
+            return io.BytesIO(json.dumps({"audioContent": encoded}).encode())
+
+        error = HTTPError("", 429, "", {}, io.BytesIO())
+        self.addCleanup(error.close)
+        send.side_effect = [error, response(tag + b"a"), response(tag + b"b")]
+        name = "cmn-TW-Chirp3-HD-Aoede"
+        with tempfile.TemporaryDirectory() as root:
+            argv = ["tts", "--provider", "google", "--day", "1", "--output-dir", root, "--voice-name", name]
+            with patch("sys.argv", argv):
+                tts.main()
+                tts.main()
+            self.assertEqual(send.call_count, 3)
+            sleep.assert_any_call(1)
+            request = send.call_args.args[0]
+            self.assertEqual(request.full_url, tts.GOOGLE_URL + "/text:synthesize")
+            self.assertEqual(request.get_method(), "POST")
+            self.assertEqual(request.get_header("X-goog-api-key"), "secret")
+            self.assertEqual(json.loads(request.data), {
+                "input": {"text": "第二段"}, "voice": {"languageCode": "cmn-TW", "name": name},
+                "audioConfig": {"audioEncoding": "MP3"}})
+            folder = name.lower()
+            self.assertEqual((Path(root) / folder / "001.mp3").read_bytes(), tag + b"ab")
+            index = json.loads((Path(root) / "manifest.json").read_text("utf8"))
+            self.assertEqual(index["voices"][folder]["days"], [1])
+
+    @patch("generate_tts.urlopen")
+    def test_google_limit(self, send):
+        with self.assertRaises(ValueError):
+            tts.synthesize_google("Aoede", "字" * 1601, "key", 0)
+        send.assert_not_called()
+
     def test_plan(self):
         days = tts.readings()
         self.assertEqual(len(days), 365)
@@ -119,6 +176,26 @@ class GeneratorTests(unittest.TestCase):
             voices = json.loads((Path(root) / "manifest.json").read_bytes())["voices"]
             self.assertEqual(voices["zh-tw-firstneural"]["days"], [1, 3])
             self.assertEqual(voices["zh-cn-second_hd"]["days"], [2])
+
+    @patch("generate_tts.synthesize", return_value=b"mp3")
+    @patch("generate_tts.synthesize_google", return_value=b"mp3")
+    def test_switch_providers_in_same_directory(self, google, azure):
+        providers = [("azure", tts.VOICES), ("google", tts.GOOGLE_VOICES)]
+        for first, second in (providers, providers[::-1]):
+            with self.subTest(first=first[0]), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                for provider, voices in (first, second):
+                    tts.generate(root, voices, [["text"]] * 3, [1, 2] if provider == first[0] else [2],
+                                 False, "key", "eastus", 0, voice_info=voices, provider=provider)
+                    if provider == first[0]:
+                        for voice in voices:
+                            (root / voice / "001.mp3").unlink()
+                            (root / voice / "003.mp3").write_bytes(b"mp3")
+
+                index = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+                expected = {voice: dict(info, days=[2, 3]) for voice, info in first[1].items()}
+                expected.update({voice: dict(info, days=[2]) for voice, info in second[1].items()})
+                self.assertEqual(index["voices"], expected)
 
     def test_unsafe_manifest_entries(self):
         with tempfile.TemporaryDirectory() as folder:

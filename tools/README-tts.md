@@ -42,3 +42,16 @@ python -X utf8 tools/generate_tts.py --day 1 --voice-name "zh-CN-Xiaochen:Dragon
 ```
 
 請依清單替換範例中的 ShortName。`--voice-name` 優先於 `--voice`，只產生指定語音。`--rate 0%` 省略 SSML 的 `prosody` 標籤。範例音檔位於 `audio/dragonhd/zh-cn-xiaochen_dragonhdlatestneural/001.mp3`，索引以相同資料夾名稱為鍵，保留原始 ShortName。
+
+## Google Cloud TTS（Chirp 3: HD）
+
+在 PowerShell 遮蔽輸入金鑰，查詢臺灣華語語音，再試產第 1 天。
+
+```powershell
+$env:GOOGLE_TTS_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Google TTS API Key' -AsSecureString)).Password
+python -X utf8 tools/generate_tts.py --provider google --list-voices
+python -X utf8 tools/generate_tts.py --provider google --day 1 --output-dir audio-google
+python -X utf8 tools/generate_tts.py --provider google --day 1 --output-dir audio-google --voice-name cmn-TW-Chirp3-HD-Aoede
+```
+
+預設產生女聲 Aoede 和男聲 Charon。最後一行示範單聲產檔，已有音檔會跳過。目錄使用小寫語音名稱。Google 每段文字上限為 4,800 個 UTF-8 位元組，合成時省略語速設定。

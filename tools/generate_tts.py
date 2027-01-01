@@ -1,4 +1,5 @@
 import argparse
+import base64
 import calendar
 import json
 import math
@@ -18,6 +19,11 @@ FORMAT = "audio-24khz-48kbitrate-mono-mp3"
 VOICES = {
     "hsiaochen": {"label": "曉臻", "name": "zh-TW-HsiaoChenNeural"},
     "yunjhe": {"label": "雲哲", "name": "zh-TW-YunJheNeural"},
+}
+GOOGLE_URL = "https://texttospeech.googleapis.com/v1"
+GOOGLE_VOICES = {
+    "cmn-tw-chirp3-hd-aoede": {"label": "Aoede", "name": "cmn-TW-Chirp3-HD-Aoede"},
+    "cmn-tw-chirp3-hd-charon": {"label": "Charon", "name": "cmn-TW-Chirp3-HD-Charon"},
 }
 LIMIT = 1200
 
@@ -90,6 +96,34 @@ def list_voices(key, region):
             print(name, locale, voice["Gender"], sep="\t")
 
 
+def list_google_voices(key):
+    request = Request(GOOGLE_URL + "/voices?languageCode=cmn-TW",
+                      headers={"X-Goog-Api-Key": key})
+    with urlopen(request, timeout=90) as response:
+        voices = [v for v in json.load(response)["voices"] if "cmn-TW" in v["languageCodes"]]
+    chirp = [v for v in voices if "Chirp3-HD" in v["name"]]
+    print("name\tlanguageCodes\tssmlGender")
+    for voice in chirp or voices:
+        print(voice["name"], ",".join(voice["languageCodes"]), voice["ssmlGender"], sep="\t")
+
+
+def synthesize_google(name, content, key, delay):
+    if len(content.encode("utf-8")) > 4800:
+        raise ValueError("Google 文字超過 4800 位元組")
+    locale = re.match(r"[a-z]{2,3}-[A-Z]{2}(?=-)", name)
+    payload = {
+        "input": {"text": content},
+        "voice": {"languageCode": locale.group() if locale else "cmn-TW", "name": name},
+        "audioConfig": {"audioEncoding": "MP3"},
+    }
+    request = Request(GOOGLE_URL + "/text:synthesize", json.dumps(payload).encode("utf-8"),
+                      {"X-Goog-Api-Key": key, "Content-Type": "application/json"})
+    audio = base64.b64decode(json.loads(send_audio(request, delay))["audioContent"], validate=True)
+    if not audio:
+        raise ValueError("Google 回傳空音檔")
+    return audio
+
+
 def synthesize(voice, content, key, region, delay, rate=DEFAULT_RATE, voice_info=VOICES):
     validate_rate(rate)
     name = validate_voice_name(voice_info[voice]["name"])
@@ -106,6 +140,10 @@ def synthesize(voice, content, key, region, delay, rate=DEFAULT_RATE, voice_info
                                       "Content-Type": "application/ssml+xml",
                                       "X-Microsoft-OutputFormat": FORMAT,
                                       "User-Agent": "HonanneReading"})
+    return send_audio(request, delay)
+
+
+def send_audio(request, delay):
     for attempt in range(4):
         time.sleep(delay)
         try:
@@ -152,8 +190,12 @@ def custom_voices(path):
     entries = data.get("voices") if isinstance(data, dict) else None
     if not isinstance(entries, dict):
         return {}
+    builtins = {**VOICES, **GOOGLE_VOICES}
     custom = {}
     for folder, info in entries.items():
+        if folder in builtins:
+            custom[folder] = builtins[folder]
+            continue
         if not isinstance(info, dict) or not isinstance(info.get("name"), str):
             continue
         name = info["name"]
@@ -199,7 +241,7 @@ def merge_mp3(chunks):
 
 
 def generate(root, voices, days, selected, force, key, region, delay, rate=DEFAULT_RATE,
-             voice_info=VOICES):
+             voice_info=VOICES, provider="azure"):
     validate_rate(rate)
     root.mkdir(parents=True, exist_ok=True)
     manifest(root, rate, voice_info)
@@ -210,8 +252,12 @@ def generate(root, voices, days, selected, force, key, region, delay, rate=DEFAU
                 continue
             path.parent.mkdir(exist_ok=True)
             print(f"產檔 {path}", flush=True)
-            chunks = (synthesize(voice, part, key, region, delay, rate, voice_info)
-                      for part in days[day - 1])
+            if provider == "google":
+                chunks = (synthesize_google(voice_info[voice]["name"], part, key, delay)
+                          for part in days[day - 1])
+            else:
+                chunks = (synthesize(voice, part, key, region, delay, rate, voice_info)
+                          for part in days[day - 1])
             write_atomic(path, merge_mp3(chunks))
             manifest(root, rate, voice_info)
 
@@ -228,17 +274,18 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--preview-day", type=int, choices=range(1, 366), metavar="1-365")
+    parser.add_argument("--provider", choices=["azure", "google"], default="azure")
     parser.add_argument("--voice", choices=[*VOICES, "both"], default="both")
-    parser.add_argument("--list-voices", action="store_true", help="查詢 Azure 中文相關語音")
+    parser.add_argument("--list-voices", action="store_true", help="查詢中文相關語音")
     parser.add_argument("--voice-name", type=validate_voice_name, metavar="ShortName",
-                        help="只產生指定的 Azure 語音，優先於 --voice")
+                        help="只產生指定的語音，優先於 --voice")
     parser.add_argument("--month", default="1-12")
     parser.add_argument("--day", default="1-365")
     parser.add_argument("--output-dir", type=Path, default=Path("audio"))
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--delay", type=float, default=0.3)
     parser.add_argument("--rate", default=DEFAULT_RATE, type=validate_rate,
-                        help="語速百分比（-50%% 至 +100%%），預設 -10%%")
+                        help="Azure 語速百分比（-50%% 至 +100%%），預設 -10%%")
     # argparse treats negative percentages as options unless attached with '='.
     argv = sys.argv[1:]
     for i in range(len(argv) - 1, 0, -1):
@@ -247,7 +294,15 @@ def main():
     args = parser.parse_args(argv)
     if args.voice_name:
         folder = voice_folder(args.voice_name)
-    if args.list_voices or not args.dry_run:
+    google = args.provider == "google"
+    if google and args.voice != "both" and not args.voice_name:
+        parser.error("Google 請使用 --voice-name 指定單一語音")
+    if google:
+        key = os.getenv("GOOGLE_TTS_API_KEY")
+        region = None
+        if (args.list_voices or not args.dry_run) and not key:
+            parser.error("請設定 GOOGLE_TTS_API_KEY")
+    elif args.list_voices or not args.dry_run:
         key = os.getenv("AZURE_SPEECH_KEY")
         region = os.getenv("AZURE_SPEECH_REGION")
         if not key or not region:
@@ -258,7 +313,7 @@ def main():
         parser.error("--delay 須為有限非負數")
     try:
         if args.list_voices:
-            return list_voices(key, region)
+            return list_google_voices(key) if google else list_voices(key, region)
         months, selected = span(args.month, 12), span(args.day, 365)
         days = readings()
         counts = [sum(map(len, parts)) for parts in days]
@@ -284,15 +339,16 @@ def main():
                 print(f"[{i}｜{len(part)} 字] {part}")
         if args.dry_run:
             return
-        voice_info = VOICES.copy()
-        voices = VOICES if args.voice == "both" else [args.voice]
+        defaults = GOOGLE_VOICES if google else VOICES
+        voice_info = defaults.copy()
+        voices = defaults if args.voice == "both" else [args.voice]
         if args.voice_name:
             voice_info[folder] = {"name": args.voice_name, "label": args.voice_name}
             voices = [folder]
         generate(args.output_dir, voices, days, chosen, args.force, key, region, args.delay,
-                 args.rate, voice_info)
+                 args.rate, voice_info, args.provider)
     except HTTPError as error:
-        raise SystemExit(f"Azure HTTP {error.code}，請檢查額度及設定，已保留完成進度")
+        raise SystemExit(f"{'Google' if google else 'Azure'} HTTP {error.code}，請檢查額度及設定，已保留完成進度")
     except (OSError, ValueError, IndexError, KeyError) as error:
         raise SystemExit(f"產檔中止，已保留完成進度。{error}")
 
