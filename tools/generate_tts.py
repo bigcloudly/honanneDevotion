@@ -60,15 +60,48 @@ def validate_rate(rate):
     return rate
 
 
-def synthesize(voice, content, key, region, delay, rate=DEFAULT_RATE):
-    validate_rate(rate)
+def validate_voice_name(name):
+    if not re.fullmatch(r"[A-Za-z0-9-]+(?::[A-Za-z0-9-]+)?", name):
+        raise ValueError("--voice-name 格式無效")
+    if re.fullmatch(r"(?i:con|prn|aux|nul|com[0-9]|lpt[0-9])", name):
+        raise ValueError("--voice-name 不可使用 Windows 保留名稱")
+    return name
+
+
+def endpoint(region):
     if not re.fullmatch(r"[a-z0-9-]+", region):
         raise ValueError("AZURE_SPEECH_REGION 格式無效")
-    name = VOICES[voice]["name"]
+    return f"https://{region}.tts.speech.microsoft.com/cognitiveservices"
+
+
+def list_voices(key, region):
+    request = Request(endpoint(region) + "/voices/list",
+                      headers={"Ocp-Apim-Subscription-Key": key})
+    with urlopen(request, timeout=90) as response:
+        voices = json.load(response)
+    print("ShortName\tLocale\tGender")
+    for voice in voices:
+        name = voice["ShortName"]
+        locale = voice["Locale"]
+        multilingual = "Multilingual" in name or "DragonHD" in name
+        supports_chinese = any(value.startswith("zh-")
+                               for value in voice.get("SecondaryLocaleList", []))
+        if locale in ("zh-TW", "zh-CN") or (multilingual and supports_chinese):
+            print(name, locale, voice["Gender"], sep="\t")
+
+
+def synthesize(voice, content, key, region, delay, rate=DEFAULT_RATE, voice_info=VOICES):
+    validate_rate(rate)
+    name = validate_voice_name(voice_info[voice]["name"])
+    locale = "-".join(name.split("-")[:2])
+    if locale not in ("zh-TW", "zh-CN"):
+        locale = "zh-TW"
+    text = escape(content)
+    if Decimal(rate[:-1]) != 0:
+        text = f'<prosody rate="{rate}">{text}</prosody>'
     ssml = (f'<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" '
-            f'xml:lang="zh-TW"><voice name="{name}">'
-            f'<prosody rate="{rate}">{escape(content)}</prosody></voice></speak>')
-    request = Request(f"https://{region}.tts.speech.microsoft.com/cognitiveservices/v1",
+            f'xml:lang="{locale}"><voice name="{name}">{text}</voice></speak>')
+    request = Request(endpoint(region) + "/v1",
                       ssml.encode(), {"Ocp-Apim-Subscription-Key": key,
                                       "Content-Type": "application/ssml+xml",
                                       "X-Microsoft-OutputFormat": FORMAT,
@@ -104,9 +137,42 @@ def write_atomic(path, chunks):
             Path(temp.name).unlink(missing_ok=True)
 
 
-def manifest(root, rate):
+def voice_folder(name):
+    folder = validate_voice_name(name).lower().replace(":", "_")
+    if folder in VOICES:
+        raise ValueError(f"--voice-name 目錄鍵與內建語音衝突：{folder}")
+    return folder
+
+
+def custom_voices(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return {}
+    entries = data.get("voices") if isinstance(data, dict) else None
+    if not isinstance(entries, dict):
+        return {}
+    custom = {}
+    for folder, info in entries.items():
+        if not isinstance(info, dict) or not isinstance(info.get("name"), str):
+            continue
+        name = info["name"]
+        label = info.get("label")
+        if not isinstance(label, str) or not label.strip():
+            continue
+        try:
+            if folder == voice_folder(name):
+                custom[folder] = {"name": name, "label": label}
+        except ValueError:
+            continue
+    return custom
+
+
+def manifest(root, rate, voice_info=VOICES):
     voices = {}
-    for voice, info in VOICES.items():
+    entries = custom_voices(root / "manifest.json")
+    entries.update(voice_info)
+    for voice, info in entries.items():
         days = [day for day in range(1, 366)
                 if complete(root / voice / f"{day:03}.mp3")]
         voices[voice] = dict(info, days=days)
@@ -132,10 +198,11 @@ def merge_mp3(chunks):
         yield chunk
 
 
-def generate(root, voices, days, selected, force, key, region, delay, rate=DEFAULT_RATE):
+def generate(root, voices, days, selected, force, key, region, delay, rate=DEFAULT_RATE,
+             voice_info=VOICES):
     validate_rate(rate)
     root.mkdir(parents=True, exist_ok=True)
-    manifest(root, rate)
+    manifest(root, rate, voice_info)
     for day in selected:
         for voice in voices:
             path = root / voice / f"{day:03}.mp3"
@@ -143,9 +210,10 @@ def generate(root, voices, days, selected, force, key, region, delay, rate=DEFAU
                 continue
             path.parent.mkdir(exist_ok=True)
             print(f"產檔 {path}", flush=True)
-            chunks = (synthesize(voice, part, key, region, delay, rate) for part in days[day - 1])
+            chunks = (synthesize(voice, part, key, region, delay, rate, voice_info)
+                      for part in days[day - 1])
             write_atomic(path, merge_mp3(chunks))
-            manifest(root, rate)
+            manifest(root, rate, voice_info)
 
 
 def span(value, maximum):
@@ -161,6 +229,9 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--preview-day", type=int, choices=range(1, 366), metavar="1-365")
     parser.add_argument("--voice", choices=[*VOICES, "both"], default="both")
+    parser.add_argument("--list-voices", action="store_true", help="查詢 Azure 中文相關語音")
+    parser.add_argument("--voice-name", type=validate_voice_name, metavar="ShortName",
+                        help="只產生指定的 Azure 語音，優先於 --voice")
     parser.add_argument("--month", default="1-12")
     parser.add_argument("--day", default="1-365")
     parser.add_argument("--output-dir", type=Path, default=Path("audio"))
@@ -174,11 +245,20 @@ def main():
         if argv[i - 1] == "--rate" and argv[i].startswith("-") and argv[i].endswith("%"):
             argv[i - 1:i + 1] = ["--rate=" + argv[i]]
     args = parser.parse_args(argv)
+    if args.voice_name:
+        folder = voice_folder(args.voice_name)
+    if args.list_voices or not args.dry_run:
+        key = os.getenv("AZURE_SPEECH_KEY")
+        region = os.getenv("AZURE_SPEECH_REGION")
+        if not key or not region:
+            parser.error("請設定 AZURE_SPEECH_KEY 與 AZURE_SPEECH_REGION")
     if args.preview_day and not args.dry_run:
         parser.error("--preview-day 須搭配 --dry-run")
     if not math.isfinite(args.delay) or args.delay < 0:
         parser.error("--delay 須為有限非負數")
     try:
+        if args.list_voices:
+            return list_voices(key, region)
         months, selected = span(args.month, 12), span(args.day, 365)
         days = readings()
         counts = [sum(map(len, parts)) for parts in days]
@@ -204,12 +284,13 @@ def main():
                 print(f"[{i}｜{len(part)} 字] {part}")
         if args.dry_run:
             return
-        key = os.getenv("AZURE_SPEECH_KEY")
-        region = os.getenv("AZURE_SPEECH_REGION")
-        if not key or not region:
-            parser.error("請設定 AZURE_SPEECH_KEY 與 AZURE_SPEECH_REGION")
+        voice_info = VOICES.copy()
         voices = VOICES if args.voice == "both" else [args.voice]
-        generate(args.output_dir, voices, days, chosen, args.force, key, region, args.delay, args.rate)
+        if args.voice_name:
+            voice_info[folder] = {"name": args.voice_name, "label": args.voice_name}
+            voices = [folder]
+        generate(args.output_dir, voices, days, chosen, args.force, key, region, args.delay,
+                 args.rate, voice_info)
     except HTTPError as error:
         raise SystemExit(f"Azure HTTP {error.code}，請檢查額度及設定，已保留完成進度")
     except (OSError, ValueError, IndexError, KeyError) as error:

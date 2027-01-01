@@ -31,3 +31,14 @@ python tools/generate_tts.py --day 1 --voice both --rate -15% --output-dir audio
 ```
 
 `manifest.json` 的 `rate` 記錄本次執行的設定。既有檔案可能保留原語速。
+
+## 查詢中文語音與試聽 DragonHD
+
+在 PowerShell 設定好 `AZURE_SPEECH_KEY` 與 `AZURE_SPEECH_REGION` 後，先查詢該區域的語音。清單顯示 ShortName、Locale 和 Gender，查詢不消耗 TTS 字元額度。
+
+```powershell
+python -X utf8 tools/generate_tts.py --list-voices
+python -X utf8 tools/generate_tts.py --day 1 --voice-name "zh-CN-Xiaochen:DragonHDLatestNeural" --rate 0% --output-dir audio/dragonhd --force
+```
+
+請依清單替換範例中的 ShortName。`--voice-name` 優先於 `--voice`，只產生指定語音。`--rate 0%` 省略 SSML 的 `prosody` 標籤。範例音檔位於 `audio/dragonhd/zh-cn-xiaochen_dragonhdlatestneural/001.mp3`，索引以相同資料夾名稱為鍵，保留原始 ShortName。

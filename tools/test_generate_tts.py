@@ -2,6 +2,7 @@ import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -42,7 +43,7 @@ class GeneratorTests(unittest.TestCase):
                 tts.validate_rate(rate)
 
     @patch("generate_tts.urlopen", return_value=io.BytesIO(b"mp3"))
-    @patch("generate_tts.readings", return_value=[["?"]] * 365)
+    @patch("generate_tts.readings", return_value=[["詩篇"]] * 365)
     def test_cli_rate(self, readings, send):
         with tempfile.TemporaryDirectory() as root:
             argv = ["tts", "--day", "1", "--voice", "yunjhe", "--delay", "0",
@@ -53,6 +54,93 @@ class GeneratorTests(unittest.TestCase):
             prosody = ElementTree.fromstring(send.call_args.args[0].data)[0][0]
             self.assertEqual(prosody.attrib["rate"], "-15%")
             self.assertEqual(json.loads((Path(root) / "manifest.json").read_bytes())["rate"], "-15%")
+
+    @patch("generate_tts.urlopen")
+    def test_list_voices(self, send):
+        voices = [
+            dict(ShortName="Taiwan", Locale="zh-TW", Gender="Male"),
+            dict(ShortName="China", Locale="zh-CN", Gender="Female"),
+            dict(ShortName="Multilingual", Locale="en-US", Gender="Female",
+                 SecondaryLocaleList=["zh-TW"]),
+            dict(ShortName="DragonHD", Locale="en-US", Gender="Male",
+                 SecondaryLocaleList=["zh-CN"]),
+            dict(ShortName="OtherDragonHD", Locale="en-US", Gender="Male",
+                 SecondaryLocaleList=["fr-FR"]),
+        ]
+        send.return_value = io.BytesIO(json.dumps(voices).encode())
+        output = io.StringIO()
+        with patch("sys.argv", ["tts", "--list-voices"]), redirect_stdout(output), \
+                patch.dict("os.environ", AZURE_SPEECH_KEY="key", AZURE_SPEECH_REGION="eastus"):
+            tts.main()
+        send.assert_called_once()
+        request = send.call_args.args[0]
+        self.assertEqual(request.get_method(), "GET")
+        self.assertEqual(request.full_url,
+                         "https://eastus.tts.speech.microsoft.com/cognitiveservices/voices/list")
+        self.assertEqual(request.get_header("Ocp-apim-subscription-key"), "key")
+        self.assertEqual(output.getvalue().splitlines(), [
+            "ShortName\tLocale\tGender", "Taiwan\tzh-TW\tMale", "China\tzh-CN\tFemale",
+            "Multilingual\ten-US\tFemale", "DragonHD\ten-US\tMale"])
+        with self.assertRaises(ValueError):
+            tts.list_voices("key", "bad.region")
+
+    @patch("generate_tts.urlopen", return_value=io.BytesIO(b"mp3"))
+    @patch("generate_tts.readings", return_value=[["詩篇<&>"]] * 365)
+    def test_custom_voice(self, readings, send):
+        name = "zh-CN-Xiaochen:DragonHDLatestNeural"
+        folder = "zh-cn-xiaochen_dragonhdlatestneural"
+        with tempfile.TemporaryDirectory() as root:
+            argv = ["tts", "--voice", "both", "--voice-name", name, "--day", "1",
+                    "--rate", "0%", "--delay", "0", "--output-dir", root]
+            with patch("sys.argv", argv), patch.dict("os.environ", AZURE_SPEECH_KEY="key",
+                                                     AZURE_SPEECH_REGION="eastus"):
+                tts.main()
+            send.assert_called_once()
+            speak = ElementTree.fromstring(send.call_args.args[0].data)
+            self.assertEqual(speak.attrib["{http://www.w3.org/XML/1998/namespace}lang"], "zh-CN")
+            self.assertEqual(speak[0].attrib["name"], name)
+            self.assertEqual(len(speak[0]), 0)
+            self.assertEqual(speak[0].text, "詩篇<&>")
+            self.assertTrue((Path(root) / folder / "001.mp3").is_file())
+            info = json.loads((Path(root) / "manifest.json").read_bytes())["voices"][folder]
+            self.assertEqual((info["name"], info["days"]), (name, [1]))
+
+    @patch("generate_tts.synthesize", return_value=b"mp3")
+    @patch("generate_tts.readings", return_value=[["詩篇"]] * 365)
+    def test_consecutive_custom_voices(self, readings, synth):
+        with tempfile.TemporaryDirectory() as root, \
+                patch.dict("os.environ", AZURE_SPEECH_KEY="key", AZURE_SPEECH_REGION="eastus"):
+            for name, day in [("zh-TW-FirstNeural", "1"), ("zh-CN-Second:HD", "2")]:
+                argv = ["tts", "--voice-name", name, "--day", day, "--output-dir", root]
+                with patch("sys.argv", argv):
+                    tts.main()
+                if day == "1":
+                    (Path(root) / name.lower() / "003.mp3").write_bytes(b"mp3")
+            voices = json.loads((Path(root) / "manifest.json").read_bytes())["voices"]
+            self.assertEqual(voices["zh-tw-firstneural"]["days"], [1, 3])
+            self.assertEqual(voices["zh-cn-second_hd"]["days"], [2])
+
+    def test_unsafe_manifest_entries(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / "manifest.json"
+            entries = {key: {"name": key, "label": "測試"}
+                       for key in ("../outside", "yunjhe", "NUL", "bad/path")}
+            path.write_text(json.dumps({"voices": entries}), encoding="utf-8")
+            tts.manifest(root, tts.DEFAULT_RATE)
+            voices = json.loads(path.read_bytes())["voices"]
+            self.assertEqual(set(voices), set(tts.VOICES))
+            self.assertEqual(voices["yunjhe"]["name"], tts.VOICES["yunjhe"]["name"])
+
+    def test_builtin_voice_collision(self):
+        with patch("sys.argv", ["tts", "--voice-name", "YunJhe"]), \
+                self.assertRaisesRegex(ValueError, "內建語音衝突"):
+            tts.main()
+
+    def test_invalid_voice_name(self):
+        for name in ("", "a:b:c", "a:", "../a", "a\\b", 'a"><voice>', "a\n", "NUL"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                tts.validate_voice_name(name)
 
     @patch("generate_tts.Request")
     def test_invalid_region(self, request):
