@@ -60,7 +60,7 @@ header.hero{background:linear-gradient(105deg,#F8F1EA 0%,#F0E3D8 50%,#E4CEBE 100
 .text{font-family:"Noto Serif TC",serif;font-size:18px;line-height:2}
 .v{cursor:pointer;border-radius:4px;padding:1px 0;transition:background .15s}
 .v sup{font-family:"Noto Sans TC",sans-serif;font-size:11px;color:var(--gray);margin:0 2px 0 4px;font-weight:500}
-.v.sel{background:#FFE9A8;box-shadow:0 0 0 2px #FFE9A8}
+.v.sel{background:#FFE9A8;box-shadow:0 0 0 2px #FFE9A8}.v.reading{background:#fff0d5;box-shadow:inset 0 -2px #d28a43}.v.sel.reading{background:#FFE9A8;box-shadow:0 0 0 2px #FFE9A8,inset 0 -2px #b36322}
 .langs{display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:2px;float:right;margin-left:8px}
 .langs button{border:0;background:none;padding:4px 10px;border-radius:999px;font-size:13px;color:var(--gray)}
 .langs button.on{background:var(--indigo);color:#fff}
@@ -118,7 +118,9 @@ h2.sec{font-size:16px;margin:0 0 10px}
 .moved button{border:0;background:none;color:var(--gray);font-size:13px;text-decoration:underline}
 .moved button[data-act="copy"]{background:var(--indigo);color:#fff;text-decoration:none;border-radius:999px;padding:8px 18px;font-size:14px}
 .moved [data-msg]{margin-top:10px;word-break:break-all}
-.hidden{display:none!important}
+.hidden{display:none!important} #readerAudio{background:var(--tint);border:1px solid var(--line);border-radius:14px;padding:10px;margin:12px 0;font-size:13px} #readerAudio .audioRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap} #readerAudio .langs{float:none;margin:0}
+#readerAudio .langs button{padding:7px 9px}
+#readerAudio .audioRates{display:grid;grid-template-columns:repeat(5,1fr);margin-top:8px} #readerAudio .audioRates button{padding:8px 0} #readerAudio input{flex:1;min-width:0;accent-color:var(--indigo)} #readerAudio output{font-variant-numeric:tabular-nums} #audioPlay{min-width:86px} #audioPlay:disabled{opacity:.55} #audioStatus:not(:empty){margin-top:8px;color:var(--gray)}
 </style>
 </head>
 <body>
@@ -140,13 +142,11 @@ h2.sec{font-size:16px;margin:0 0 10px}
     <div class="sub foot">每週 7 天都打卡，就放上一塊磚
     </div>
   </header>
-
   <nav class="tabs" role="tablist">
     <button class="on" data-tab="today">今日讀經</button>
     <button data-tab="cal">月曆</button>
     <button data-tab="set">設定</button>
   </nav>
-
   <section id="tab-today">
     <div class="banner hidden" id="preBanner"></div>
     <div class="banner login hidden" id="loginBanner"><span>登入 Google 帳號，換手機也不會遺失打卡紀錄。</span><button class="lb" id="bannerLogin">登入</button><button class="x" id="bannerClose" aria-label="不再顯示">×</button></div>
@@ -158,21 +158,23 @@ h2.sec{font-size:16px;margin:0 0 10px}
       </div>
       <button class="todaybtn" id="toToday">回到今天</button>
     </div>
-
     <div class="card" id="readCard">
       <div class="langs" id="langs"><button data-lang="zh">中文</button><button data-lang="en">EN</button><button data-lang="both">中英</button></div>
       <div class="ref" id="ref"></div>
       <div class="refen hidden" id="refEn"></div>
       <div class="tip" id="refHint"></div>
+      <div id="readerAudio">
+        <div class="audioRow"><button type="button" class="btn pri" id="audioPlay" aria-label="播放">▶ 播放</button><div class="langs" role="group" aria-label="語音"><button type="button" data-voice="cmn-cn-chirp3-hd-charon">男聲</button><button type="button" data-voice="cmn-tw-wavenet-a">女聲</button></div></div>
+        <div class="audioRow"><input type="range" id="audioSeek" aria-label="播放進度" min="0" max="0" step="0.1" value="0" disabled><output id="audioTime">00:00 / 00:00</output></div>
+        <div class="langs audioRates" role="group" aria-label="播放速度"><button type="button" data-rate="0.8">0.8x</button><button type="button" data-rate="0.9">0.9x</button><button type="button" data-rate="1.0">1.0x</button><button type="button" data-rate="1.1">1.1x</button><button type="button" data-rate="1.2">1.2x</button></div>
+        <div id="audioStatus" role="status"></div><audio id="dailyAudio" preload="none"></audio></div>
       <div id="passage"></div>
     </div>
-
     <div class="card">
       <button class="checkbtn" id="checkBtn">讀完了，打卡</button>
       <button class="undo hidden" id="undoBtn">取消打卡</button>
       <div class="nudge hidden" id="nudge"><span id="nudgeText"></span><button id="nudgeBtn"></button></div>
     </div>
-
     <div class="card verse-panel hidden" id="versePanel">
       <h3>今日金句</h3>
       <div class="hint" id="verseRef"></div>
@@ -187,7 +189,6 @@ h2.sec{font-size:16px;margin:0 0 10px}
       <div class="hint" style="margin-top:6px">分享到 Facebook 前，先按「複製金句文字」，再貼到貼文裡。手機上也可以長按圖卡儲存。</div>
     </div>
   </section>
-
   <section id="tab-cal" class="hidden">
     <div class="card">
       <div class="cal-head">
@@ -203,7 +204,6 @@ h2.sec{font-size:16px;margin:0 0 10px}
       </div>
     </div>
   </section>
-
   <section id="tab-set" class="hidden">
     <div class="card">
       <h2 class="sec">紀錄儲存</h2>
@@ -458,7 +458,262 @@ async function drawHouseProgress(weeks){
 // ---------- today view ----------
 let cur = (function(){ const t = today0(); let i = idx(t); if (i < 0) i = 0; if (i > 364) i = 364; return i; })();
 let selected = [];
+const AUDIO_BASE_URL = "https://honannetts.cloudly.tw/audio";
+const audioBase = new URLSearchParams(location.search).get("audio") === "local" ? "./audio" : AUDIO_BASE_URL;
+const audio = document.getElementById("dailyAudio");
+const playButton = document.getElementById("audioPlay");
+const seek = document.getElementById("audioSeek");
+const timeDisplay = document.getElementById("audioTime");
+const audioStatus = document.getElementById("audioStatus");
+const voices = [...document.querySelectorAll("#readerAudio [data-voice]")];
+const rates = [...document.querySelectorAll("#readerAudio [data-rate]")];
+const audioKey = LS + "-audio";
+let preference = {};
+try { preference = JSON.parse(localStorage.getItem(audioKey)) || {}; } catch(e) {}
+let voice = voices.find(b => b.dataset.voice === preference.voice) || voices[0];
+let rate = rates.find(b => b.dataset.rate === preference.rate) || rates[2];
+let manifest, audioDay, dragging = false, loading = false, request = 0;
+
+function applyAudioSettings(){
+  for (const button of [...voices, ...rates]){
+    const active = button === voice || button === rate;
+    button.classList.toggle("on", active);
+    button.setAttribute("aria-pressed", active);
+  }
+  audio.playbackRate = Number(rate.dataset.rate);
+}
+function saveAudioSettings(){
+  applyAudioSettings();
+  try {
+    localStorage.setItem(audioKey, JSON.stringify({voice:voice.dataset.voice, rate:rate.dataset.rate}));
+  } catch(e) {}
+}
+function audioClock(seconds){
+  const pad = n => String(Math.floor(n)).padStart(2, "0");
+  return pad(seconds / 60) + ":" + pad(seconds % 60);
+}
+function updateTime(){
+  const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
+  seek.disabled = !duration;
+  seek.max = duration;
+  if (!dragging) seek.value = duration ? audio.currentTime : 0;
+  timeDisplay.textContent = audioClock(Number(seek.value)) + " / " + audioClock(duration);
+}
+function updatePlayButton(){
+  const label = loading ? "載入中" : audio.paused ? "播放" : "暫停";
+  playButton.textContent = (loading ? "…" : audio.paused ? "▶" : "Ⅱ") + " " + label;
+  playButton.setAttribute("aria-label", label);
+}
+const timingCache = new Map();
+let timeline = [], readingId = null, followAfter = 0;
+for (const event of ["wheel", "touchmove"]){
+  window.addEventListener(event, () => { followAfter = Date.now() + 6000; }, {passive:true});
+}
+
+async function loadTimings(){
+  const day = audioDay, name = voice.dataset.voice, key = name + ":" + day;
+  const current = request;
+  if (!timingCache.has(key)){
+    const url = audioBase + "/timings/" + name + "/" + String(day).padStart(3, "0") + ".json";
+    const pending = fetch(url).then(response => {
+      if (response.ok) return response.json();
+    }).then(data => {
+      if (data?.day !== day || data.voice !== name || !Number.isFinite(data.duration) ||
+          data.duration <= 0 || !Array.isArray(data.verses) || !data.verses.length) return [];
+      let previous = 0;
+      for (const {id, s, e} of data.verses){
+        if (typeof id !== "string" || !/^\d+:\d+:\d+$/.test(id) ||
+            !Number.isFinite(s) || !Number.isFinite(e) || s < previous || e < s || e > data.duration) return [];
+        previous = s;
+      }
+      return data.verses;
+    }).catch(() => []);
+    timingCache.set(key, pending);
+  }
+  const verses = await timingCache.get(key);
+  if (current !== request || audio.ended) return;
+  timeline = verses;
+  syncReading();
+}
+
+function setReading(id){
+  if (id === readingId) return;
+  document.querySelector("#passage .v.reading")?.classList.remove("reading");
+  readingId = id;
+  if (!id) return;
+  const verse = document.querySelector('#passage .v[data-id="' + id + '"]');
+  if (!verse) return;
+  verse.classList.add("reading");
+  if (audio.paused || Date.now() < followAfter) return;
+  const {top, bottom} = verse.getBoundingClientRect();
+  if (top < window.innerHeight * 0.2 || bottom > window.innerHeight * 0.8){
+    verse.scrollIntoView({behavior:"smooth", block:"center"});
+  }
+}
+
+function syncReading(){
+  const t = audio.currentTime;
+  const verse = timeline.find(v => v.s <= t && t < v.e);
+  setReading(verse?.id ?? null);
+}
+
+function stopAudio(){
+  timeline = [];
+  setReading(null);
+  request++;
+  loading = dragging = false;
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
+  updateTime();
+  updatePlayButton();
+}
+function checkAvailability(){
+  const days = manifest?.voices?.[voice.dataset.voice]?.days;
+  const missing = !DATA.plan[audioDay - 1] || (Array.isArray(days) && !days.includes(audioDay));
+  playButton.disabled = missing;
+  if (missing){
+    stopAudio();
+    audioStatus.textContent = "本日語音準備中";
+  }
+}
+function setAudioDay(day){
+  if (day === audioDay) return;
+  audioDay = day;
+  stopAudio();
+  audioStatus.textContent = "";
+  checkAvailability();
+  applyAudioSettings();
+  if (navigator.mediaSession){
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: label(reading(day - 1), false),
+        artist: "宏恩 2027 一年讀經 · " + voice.textContent
+      });
+    } catch(e) {}
+  }
+}
+async function playAudio(){
+  if (playButton.disabled || loading) return;
+  const current = ++request;
+  audioStatus.textContent = "";
+  loading = true;
+  if (!audio.hasAttribute("src") || audio.error){
+    audio.src = audioBase + "/" + voice.dataset.voice + "/" + String(audioDay).padStart(3, "0") + ".mp3";
+  }
+  applyAudioSettings();
+  updatePlayButton();
+  try {
+    await audio.play();
+  } catch(e) {
+    if (current === request) audioStatus.textContent = "目前無法載入語音，請稍後再試";
+  } finally {
+    if (current === request){
+      loading = false;
+      updatePlayButton();
+    }
+  }
+}
+function pauseAudio(){
+  request++;
+  loading = false;
+  audio.pause();
+  updatePlayButton();
+}
+playButton.onclick = () => loading || !audio.paused ? pauseAudio() : playAudio();
+audio.onplay = () => {
+  applyAudioSettings();
+  followAfter = 0;
+  loadTimings();
+  syncReading();
+};
+audio.onpause = () => {
+  loading = false;
+  updatePlayButton();
+};
+audio.onended = () => { setReading(null); audio.onpause(); };
+audio.onwaiting = () => {
+  if (!audio.paused) loading = true;
+  updatePlayButton();
+};
+audio.onplaying = () => {
+  loading = false;
+  updatePlayButton();
+};
+audio.onerror = () => {
+  if (!audio.error) return;
+  loading = false;
+  audioStatus.textContent = "目前無法載入語音，請稍後再試";
+  updatePlayButton();
+};
+audio.ondurationchange = updateTime;
+audio.ontimeupdate = () => {
+  updateTime();
+  syncReading();
+};
+audio.onseeked = () => {
+  followAfter = 0;
+  syncReading();
+};
+audio.onloadedmetadata = () => {
+  applyAudioSettings();
+  updateTime();
+};
+let dragStart;
+seek.onpointerdown = seek.ontouchstart = () => {
+  if (seek.disabled || dragging) return;
+  dragStart = seek.value;
+  dragging = true;
+};
+seek.oninput = () => {
+  if (!dragging) audio.currentTime = Number(seek.value);
+  updateTime();
+};
+function finishSeek(){
+  const target = Number(seek.value);
+  if (!seek.disabled && (!dragging || seek.value !== dragStart) && audio.currentTime !== target) {
+    audio.currentTime = target;
+  }
+  dragging = false;
+  updateTime();
+}
+seek.onchange = finishSeek;
+seek.onpointerup = seek.ontouchend = () => {
+  if (dragging) finishSeek();
+};
+seek.onpointercancel = seek.ontouchcancel = seek.onblur = () => {
+  dragging = false;
+  updateTime();
+};
+voices.forEach(button => button.onclick = () => {
+  if (voice === button) return;
+  const resume = !audio.paused || loading;
+  voice = button;
+  saveAudioSettings();
+  const day = audioDay;
+  audioDay = undefined;
+  setAudioDay(day);
+  if (resume) playAudio();
+});
+rates.forEach(button => button.onclick = () => {
+  rate = button;
+  saveAudioSettings();
+});
+if (navigator.mediaSession){
+  try {
+    navigator.mediaSession.setActionHandler("play", playAudio);
+    navigator.mediaSession.setActionHandler("pause", pauseAudio);
+  } catch(e) {}
+}
+fetch(audioBase + "/manifest.json").then(response => {
+  if (response.ok) return response.json();
+}).then(data => {
+  manifest = data;
+  checkAvailability();
+}).catch(() => {});
+
 function renderToday(){
+  setAudioDay(cur + 1);
   const d = fromIdx(cur), k = key(d), list = reading(cur), t = today0();
   const pre = document.getElementById("preBanner");
   if (t < START){ const n = Math.round((START - t)/DAY); pre.textContent = "讀經將於 2027 年 1 月 1 日開始（還有 "+n+" 天）。現在可以先預覽進度、試用打卡與金句分享（點擊經文即可分享）。"; pre.classList.remove("hidden"); }
@@ -510,6 +765,7 @@ function renderToday(){
       for (let v = from; v <= to; v++){
         const id = b+":"+c+":"+v;
         const s = document.createElement("span"); s.className = "v" + (selected.includes(id) ? " sel" : ""); s.dataset.id = id;
+        if (id === readingId) s.classList.add("reading");
         const sup = document.createElement("sup"); sup.textContent = v; s.appendChild(sup);
         if (L==="en") s.appendChild(document.createTextNode((ev[v-1] || "—")+" "));
         else s.appendChild(document.createTextNode(vs[v-1]));
