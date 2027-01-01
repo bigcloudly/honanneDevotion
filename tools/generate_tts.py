@@ -107,14 +107,14 @@ def list_google_voices(key):
         print(voice["name"], ",".join(voice["languageCodes"]), voice["ssmlGender"], sep="\t")
 
 
-def split_google_chunks(content, max_bytes=600, max_sentence_bytes=240):
+def split_google_chunks(content, max_bytes=600, max_sentence_bytes=150):
     def break_long(text, seps):
-        if len(text.encode("utf-8")) <= max_sentence_bytes or not seps:
-            if len(text.encode("utf-8")) <= max_bytes:
-                return [text]
+        if len(text.encode("utf-8")) <= max_sentence_bytes:
+            return [text]
+        if not seps:
             out, cur = [], ""
             for ch in text:
-                if cur and len((cur + ch).encode("utf-8")) > max_bytes:
+                if cur and len((cur + ch).encode("utf-8")) > max_sentence_bytes:
                     out.append(cur)
                     cur = ch
                 else:
@@ -129,9 +129,14 @@ def split_google_chunks(content, max_bytes=600, max_sentence_bytes=240):
                 result.append(part)
         return result
 
-    sentences = break_long(content, ["。！？", "；：", "，、─"])
     chunks, current = [], ""
-    for sentence in sentences:
+    for sentence in [p for p in re.split(r"(?<=[。！？])", content) if p]:
+        if len(sentence.encode("utf-8")) > max_sentence_bytes:
+            if current:
+                chunks.append(current)
+                current = ""
+            chunks.extend(break_long(sentence, ["；：", "，、─"]))
+            continue
         if current and len((current + sentence).encode("utf-8")) > max_bytes:
             chunks.append(current)
             current = sentence
