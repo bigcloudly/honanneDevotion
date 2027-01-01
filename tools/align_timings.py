@@ -73,10 +73,13 @@ def align(parts, words, duration):
     chars = list(characters(words, duration))
     heard = "".join(char for char, _, _ in chars)
     matches = SequenceMatcher(None, reference, heard, autojunk=False)
+    blocks = matches.get_matching_blocks()
+    if len(reference) >= 30 and any(size >= 2 for _, _, size in blocks):
+        blocks = [block for block in blocks if block.size != 1]
     times = []
     previous = 0
     matched = 0
-    for a, b, size in matches.get_matching_blocks():
+    for a, b, size in blocks:
         # 最後的空區塊以音檔終點補齊尾端缺字。
         target = chars[b][1] if size else duration
         missing = a - len(times)
@@ -172,6 +175,7 @@ def calendar_month(day):
 def transcribe(model, path):
     segments, info = model.transcribe(
         str(path), language="zh", word_timestamps=True,
+        vad_filter=True, condition_on_previous_text=False,
         initial_prompt="繁體中文和合本聖經。耶和華是我的牧者。主耶穌基督、聖靈、以色列。",
     )
     return [word for segment in segments for word in segment.words or []], info.duration
