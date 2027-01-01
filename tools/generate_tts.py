@@ -107,21 +107,61 @@ def list_google_voices(key):
         print(voice["name"], ",".join(voice["languageCodes"]), voice["ssmlGender"], sep="\t")
 
 
+def split_google_chunks(content, max_bytes=600, max_sentence_bytes=240):
+    def break_long(text, seps):
+        if len(text.encode("utf-8")) <= max_sentence_bytes or not seps:
+            if len(text.encode("utf-8")) <= max_bytes:
+                return [text]
+            out, cur = [], ""
+            for ch in text:
+                if cur and len((cur + ch).encode("utf-8")) > max_bytes:
+                    out.append(cur)
+                    cur = ch
+                else:
+                    cur += ch
+            return out + ([cur] if cur else [])
+        parts = [p for p in re.split(f"(?<=[{seps[0]}])", text) if p]
+        result = []
+        for part in parts:
+            if len(part.encode("utf-8")) > max_sentence_bytes:
+                result.extend(break_long(part, seps[1:]))
+            else:
+                result.append(part)
+        return result
+
+    sentences = break_long(content, ["。！？", "；：", "，、─"])
+    chunks, current = [], ""
+    for sentence in sentences:
+        if current and len((current + sentence).encode("utf-8")) > max_bytes:
+            chunks.append(current)
+            current = sentence
+        else:
+            current += sentence
+    if current:
+        chunks.append(current)
+    return chunks
+
+
 def synthesize_google(name, content, key, delay):
     if len(content.encode("utf-8")) > 4800:
         raise ValueError("Google 文字超過 4800 位元組")
     locale = re.match(r"[a-z]{2,3}-[A-Z]{2}(?=-)", name)
-    payload = {
-        "input": {"text": content},
-        "voice": {"languageCode": locale.group() if locale else "cmn-TW", "name": name},
-        "audioConfig": {"audioEncoding": "MP3"},
-    }
-    request = Request(GOOGLE_URL + "/text:synthesize", json.dumps(payload).encode("utf-8"),
-                      {"X-Goog-Api-Key": key, "Content-Type": "application/json"})
-    audio = base64.b64decode(json.loads(send_audio(request, delay))["audioContent"], validate=True)
-    if not audio:
-        raise ValueError("Google 回傳空音檔")
-    return audio
+    lang = locale.group() if locale else "cmn-TW"
+    pieces = split_google_chunks(content) if "Chirp3-HD" in name else [content]
+    audio_parts = []
+    for piece in pieces:
+        payload = {
+            "input": {"text": piece},
+            "voice": {"languageCode": lang, "name": name},
+            "audioConfig": {"audioEncoding": "MP3"},
+        }
+        request = Request(GOOGLE_URL + "/text:synthesize", json.dumps(payload).encode("utf-8"),
+                          {"X-Goog-Api-Key": key, "Content-Type": "application/json"})
+        audio = base64.b64decode(json.loads(send_audio(request, delay))["audioContent"], validate=True)
+        if not audio:
+            raise ValueError("Google 回傳空音檔")
+        audio_parts.append(audio)
+    return b"".join(merge_mp3(audio_parts))
 
 
 def synthesize(voice, content, key, region, delay, rate=DEFAULT_RATE, voice_info=VOICES):
@@ -348,7 +388,19 @@ def main():
         generate(args.output_dir, voices, days, chosen, args.force, key, region, args.delay,
                  args.rate, voice_info, args.provider)
     except HTTPError as error:
-        raise SystemExit(f"{'Google' if google else 'Azure'} HTTP {error.code}，請檢查額度及設定，已保留完成進度")
+        detail = ""
+        try:
+            body = error.read().decode("utf-8", errors="replace").strip()
+            if body:
+                try:
+                    msg = json.loads(body).get("error", {}).get("message", "")
+                except ValueError:
+                    msg = body
+                if msg:
+                    detail = f"（{msg[:200]}）"
+        except Exception:
+            pass
+        raise SystemExit(f"{'Google' if google else 'Azure'} HTTP {error.code}{detail}，請檢查額度及設定，已保留完成進度")
     except (OSError, ValueError, IndexError, KeyError) as error:
         raise SystemExit(f"產檔中止，已保留完成進度。{error}")
 
