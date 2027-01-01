@@ -28,9 +28,31 @@ class GeneratorTests(unittest.TestCase):
         request = send.call_args.args[0]
         voice = ElementTree.fromstring(request.data)[0]
         self.assertEqual(voice.attrib["name"], "zh-TW-YunJheNeural")
-        self.assertEqual(voice.text, "<&>")
+        self.assertEqual(voice[0].tag.split("}")[-1], "prosody")
+        self.assertEqual(voice[0].attrib["rate"], "-10%")
+        self.assertEqual(voice[0].text, "<&>")
         self.assertEqual(request.get_header("X-microsoft-outputformat"), tts.FORMAT)
         self.assertEqual([c.args[0] for c in sleep.call_args_list], [0.3, 1, 0.3, 2, 0.3])
+
+    def test_rate_validation(self):
+        for rate in ("-50%", "+100%", "0.5%"):
+            self.assertEqual(tts.validate_rate(rate), rate)
+        for rate in ("-50.01%", "100.01%", "10", "1e2%", "NaN%", '0%" /><voice>', "0%\n"):
+            with self.subTest(rate=rate), self.assertRaises(ValueError):
+                tts.validate_rate(rate)
+
+    @patch("generate_tts.urlopen", return_value=io.BytesIO(b"mp3"))
+    @patch("generate_tts.readings", return_value=[["?"]] * 365)
+    def test_cli_rate(self, readings, send):
+        with tempfile.TemporaryDirectory() as root:
+            argv = ["tts", "--day", "1", "--voice", "yunjhe", "--delay", "0",
+                    "--output-dir", root, "--rate", "-15%"]
+            with patch("sys.argv", argv), patch.dict("os.environ", AZURE_SPEECH_KEY="key",
+                                                     AZURE_SPEECH_REGION="eastus"):
+                tts.main()
+            prosody = ElementTree.fromstring(send.call_args.args[0].data)[0][0]
+            self.assertEqual(prosody.attrib["rate"], "-15%")
+            self.assertEqual(json.loads((Path(root) / "manifest.json").read_bytes())["rate"], "-15%")
 
     @patch("generate_tts.Request")
     def test_invalid_region(self, request):
@@ -82,6 +104,7 @@ class GeneratorTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), b"ab")
             self.assertFalse(path.with_name("002.mp3").exists())
             manifest = root / "manifest.json"
+            self.assertEqual(json.loads(manifest.read_bytes())["rate"], "-10%")
             self.assertEqual(json.loads(manifest.read_bytes())["voices"]["hsiaochen"]["days"], [1])
             synth.side_effect = [b"c"]
             run()

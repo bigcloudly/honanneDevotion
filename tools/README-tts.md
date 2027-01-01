@@ -20,3 +20,14 @@ python tools/generate_tts.py --day 32-35 --voice yunjhe --output-dir audio
 
 在 Cloudflare R2 的目標 bucket 上傳音檔，保留 `audio/hsiaochen/001.mp3` 和 `audio/yunjhe/001.mp3` 等路徑。確認物件類型為 `audio/mpeg`，最後上傳 `audio/manifest.json` 並設定為 `application/json`。
 
+
+## 語速試聽
+
+`--rate` 調整相對於語音原速的百分比，預設 `-10%`。可用 -50% 至 +100% 的整數或小數百分比。以下分開存放第 1 天雙聲試聽檔。
+
+```powershell
+python tools/generate_tts.py --day 1 --voice both --output-dir audio/baseline --force
+python tools/generate_tts.py --day 1 --voice both --rate -15% --output-dir audio/slower --force
+```
+
+`manifest.json` 的 `rate` 記錄本次執行的設定。既有檔案可能保留原語速。
