@@ -138,8 +138,12 @@ def register_cuda_dlls():
             if directory in _dll_handles or not directory.is_dir():
                 continue
             try:
-                # 保留控制代碼，讓延遲載入的 DLL 仍可找到。
+                # 保留控制代碼並補進 PATH，讓延遲載入的 CUDA DLL 可直接找到。
                 _dll_handles[directory] = os.add_dll_directory(str(directory))
+                text = str(directory)
+                path_env = os.environ.get("PATH", "")
+                if text not in path_env.split(os.pathsep):
+                    os.environ["PATH"] = text + os.pathsep + path_env if path_env else text
             except OSError:
                 continue
 

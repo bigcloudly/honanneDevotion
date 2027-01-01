@@ -5,7 +5,7 @@
 ```powershell
 py -3.13 -m venv .venv-align
 .\.venv-align\Scripts\Activate.ps1
-python -m pip install faster-whisper
+python -m pip install faster-whisper "av<16"
 python -m pip install nvidia-cublas-cu12 nvidia-cudnn-cu12
 $env:Path = "$env:VIRTUAL_ENV\Lib\site-packages\nvidia\cublas\bin;$env:VIRTUAL_ENV\Lib\site-packages\nvidia\cudnn\bin;$env:Path"
 ```
