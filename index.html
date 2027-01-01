@@ -403,6 +403,26 @@ const BRICKS = (() => {
   out.push([29,156,66,32], [254,156,65,32]);   // weeks 51 and 52 in the top row
   return out;
 })();
+// Each offset row shares its edge weeks with the two half bricks.
+const HALF_BRICKS = [
+  [405, 6, 10], [342, 17, 21], [280, 28, 32], [219, 39, 43], [156, 50, 51]
+].flatMap(([row, left, right]) => {
+  // Leave the roof slopes above the top row intact.
+  const y = row === 156 ? 158 : row;
+  const height = row + 32 - y;
+  return [[left, [1, y, 30, height]], [right, [318, y, 27, height]]];
+});
+const PROGRESS_BRICKS = [...BRICKS.map((brick, week) => [week, brick]), ...HALF_BRICKS];
+
+function drawHouse(ctx, img){
+  ctx.drawImage(img, 0, 0, 520, 470);
+  for (const [, [x, y, width, height]] of HALF_BRICKS){
+    // Keep the outer bevels from the full bricks in the row below.
+    const sourceX = x === 1 ? 2 : 318;
+    const sourceY = y === 158 ? 189 : y + 32;
+    ctx.drawImage(img, sourceX, sourceY, width, height, x, y, width, height);
+  }
+}
 // Completed weeks keep the picture's red brick; unfinished weeks turn into the picture's grey brick,
 // and weeks already started keep a hint of red.
 async function drawHouseProgress(weeks){
@@ -410,8 +430,8 @@ async function drawHouseProgress(weeks){
   try { if (!img.complete) await img.decode(); } catch(e) { return; }
   const ctx = cv.getContext("2d");
   ctx.clearRect(0, 0, cv.width, cv.height);
-  ctx.drawImage(img, 0, 0, cv.width, cv.height);
-  BRICKS.forEach((b, w) => {
+  drawHouse(ctx, img);
+  PROGRESS_BRICKS.forEach(([w, b]) => {
     const n = weeks[w] || 0;
     if (n >= WEEK_SIZE[w]) return;
     const keep = n > 0 ? 0.4 : 0;
@@ -427,7 +447,7 @@ async function drawHouseProgress(weeks){
   // The red bricks' bevelled edges turn into light lines once greyed out, so outline each
   // unfinished brick with a solid mortar line instead (a second pass, so no fill covers a line).
   ctx.strokeStyle = "#9C8676"; ctx.lineWidth = 1.5;
-  BRICKS.forEach((b, w) => {
+  PROGRESS_BRICKS.forEach(([w, b]) => {
     if ((weeks[w] || 0) >= WEEK_SIZE[w]) return;
     ctx.strokeRect(b[0] + 0.75, b[1] + 0.75, b[2] - 1.5, b[3] - 1.5);
   });
@@ -612,8 +632,14 @@ async function drawPicture(ctx, x, y, w){
   const img = document.getElementById("houseImg");
   if (!img) return;
   try { if (!img.complete) await img.decode(); } catch(e) { return; }
+  const house = document.createElement("canvas");
+  house.width = 520;
+  house.height = 470;
+  const wall = house.getContext("2d");
+  drawHouse(wall, img);
+  wall.drawImage(img, 95, 219, 160, 32, 95, 156, 160, 32);
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(img, x, y, w, Math.round(w * img.naturalHeight / img.naturalWidth));
+  ctx.drawImage(house, x, y, w, Math.round(w * house.height / house.width));
 }
 async function drawCard(info, d){
   const W = 1080, H = 1350, cv = document.createElement("canvas"); cv.width = W; cv.height = H;
